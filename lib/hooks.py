@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+from collections.abc import Iterator
 from pathlib import Path
 
 from dsmn_core import cli_linked, replace_file
@@ -290,7 +291,7 @@ def _agent_present(target: str) -> bool:
         return (
             (home() / ".gemini").exists()
             or shutil.which("agy") is not None
-            or len(_antigravity_paths()) > 1
+            or any(_t3_antigravity_configs())
         )
     directories = {
         "claude": home() / ".claude",
@@ -326,13 +327,16 @@ def _paths(target: str) -> list[Path]:
     return [root / ".pi" / "agent" / "extensions" / "dsmn.ts"]
 
 
+def _t3_antigravity_configs() -> Iterator[Path]:
+    profiles = home() / ".t3" / "userdata" / "providers" / "antigravity"
+    return (path for path in sorted(profiles.glob("*/config")) if path.is_dir())
+
+
 def _antigravity_paths() -> list[Path]:
     global_hooks = home() / ".gemini" / "config" / "hooks.json"
-    profiles = home() / ".t3" / "userdata" / "providers" / "antigravity"
     paths = [global_hooks]
-    for profile in sorted(profiles.glob("*")):
-        config = profile / "config"
-        if profile.is_symlink() or config.is_symlink() or not config.is_dir():
+    for config in _t3_antigravity_configs():
+        if config.parent.is_symlink() or config.is_symlink():
             continue
         hooks = config / "hooks.json"
         if hooks.resolve() != global_hooks.resolve():
@@ -343,6 +347,8 @@ def _antigravity_paths() -> list[Path]:
 def _antigravity_definition() -> dict:
     definition = {}
     for event in ANTIGRAVITY_EVENTS:
+        # "allow" delegates to the next hook or default permission policy.
+        # https://antigravity.google/docs/hooks?tab=cli#pretooluse
         response = '{"decision":"allow"}' if event == "PreToolUse" else "{}"
         # Give the background renewal its own stdin and keep it off the response pipe.
         command = (
@@ -379,10 +385,10 @@ def _update_antigravity(installing: bool) -> dict:
         root = _antigravity_root(path)
         existing = root.get(ANTIGRAVITY_HOOK)
         if installing:
-            if ANTIGRAVITY_HOOK in root and not _owns_antigravity_entry(existing, definition):
-                raise RuntimeError(f"{path} has a user hook named {ANTIGRAVITY_HOOK}; it was not written")
-            if existing == definition:
+            if _owns_antigravity_entry(existing, definition):
                 continue
+            if ANTIGRAVITY_HOOK in root:
+                raise RuntimeError(f"{path} has a user hook named {ANTIGRAVITY_HOOK}; it was not written")
             root[ANTIGRAVITY_HOOK] = definition
         else:
             if not _owns_antigravity_entry(existing, definition):
@@ -623,7 +629,9 @@ def _current(target: str) -> str:
         if target == "antigravity":
             definition = _antigravity_definition()
             entries = [_antigravity_root(path).get(ANTIGRAVITY_HOOK) for path in _antigravity_paths()]
-            if all(entry == definition for entry in entries):
+            if all(_owns_antigravity_entry(entry, definition) for entry in entries):
+                if any(entry.get("enabled") is False for entry in entries):
+                    return "disabled"
                 return "current"
             if any(_owns_antigravity_entry(entry, definition) for entry in entries):
                 return "outdated"

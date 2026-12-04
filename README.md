@@ -65,9 +65,10 @@ Always, while the plugin is enabled:
 
 The lock is released when the timer ends, you press Stop, the lease reaches 8 hours, the battery is at or below 20% while unplugged, or there has been no network route for 15 minutes.
 
-Antigravity hooks renew the timer in the background while Antigravity applies
-its normal tool permissions. Run Install hooks again after adding an Antigravity
-profile in T3 Code.
+Antigravity hooks renew the timer in the background while the next hook or
+Antigravity's default policy handles tool permissions. Reinstalling hooks
+preserves a disabled dsmn hook. Run Install hooks again after adding an
+Antigravity profile in T3 Code. [Antigravity's hook documentation](https://antigravity.google/docs/hooks?tab=cli#pretooluse)
 
 ## Update
 

@@ -158,6 +158,33 @@ class HookTests(unittest.TestCase):
             self.assertEqual(hooks.uninstall_one("antigravity")["message"], "absent")
             self.assertEqual(config.read_text(), original)
 
+    def test_antigravity_discovers_t3_alias_when_global_hooks_do_not_exist(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"DSMN_HOME": directory, "PATH": ""}):
+            root = Path(directory)
+            global_hooks = root / ".gemini" / "config" / "hooks.json"
+            profile_hooks = root / ".t3" / "userdata" / "providers" / "antigravity" / "test" / "config" / "hooks.json"
+            profile_hooks.parent.mkdir(parents=True)
+            profile_hooks.symlink_to(global_hooks)
+
+            self.assertEqual(hooks.install_one("antigravity")["message"], "installed")
+            self.assertEqual(hooks.hooks_status()["antigravity"], "current")
+            self.assertTrue(profile_hooks.is_symlink())
+            self.assertIn("dsmn-keep-awake", json.loads(global_hooks.read_text()))
+
+    def test_antigravity_reinstall_preserves_disabled_hook(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"DSMN_HOME": directory}):
+            config = Path(directory) / ".gemini" / "config" / "hooks.json"
+            self.assertTrue(hooks.install_one("antigravity", force=True)["ok"])
+            root = json.loads(config.read_text())
+            root["dsmn-keep-awake"]["enabled"] = False
+            original = json.dumps(root)
+            config.write_text(original)
+
+            self.assertEqual(hooks.hooks_status()["antigravity"], "disabled")
+            self.assertEqual(hooks.install_one("antigravity")["message"], "already installed")
+            self.assertEqual(config.read_text(), original)
+            self.assertEqual(hooks.uninstall_one("antigravity")["message"], "removed")
+
     def test_antigravity_tool_decision_does_not_wait_for_renewal(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
