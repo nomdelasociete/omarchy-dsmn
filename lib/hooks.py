@@ -5,13 +5,16 @@ from __future__ import annotations
 import json
 import os
 import shutil
+from collections.abc import Iterator
 from pathlib import Path
 
 from dsmn_core import cli_linked, replace_file
 
 EVENTS = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse"]
 CURSOR_EVENTS = ["sessionStart", "beforeSubmitPrompt", "preToolUse", "postToolUse"]
-TARGETS = ["claude", "cursor", "codex", "grok", "pi"]
+TARGETS = ["claude", "cursor", "codex", "grok", "pi", "antigravity"]
+ANTIGRAVITY_EVENTS = ["SessionStart", "PreInvocation", "PreToolUse", "PostToolUse"]
+ANTIGRAVITY_HOOK = "dsmn-keep-awake"
 
 
 def home() -> Path:
@@ -284,6 +287,12 @@ def _write_text(path: Path, text: str) -> None:
 
 
 def _agent_present(target: str) -> bool:
+    if target == "antigravity":
+        return (
+            (home() / ".gemini").exists()
+            or shutil.which("agy") is not None
+            or any(_t3_antigravity_configs())
+        )
     directories = {
         "claude": home() / ".claude",
         "cursor": home() / ".cursor",
@@ -313,7 +322,93 @@ def _paths(target: str) -> list[Path]:
         return [root / ".codex" / "config.toml", root / ".codex" / "hooks.json"]
     if target == "grok":
         return [root / ".grok" / "hooks" / "dsmn.json"]
+    if target == "antigravity":
+        return _antigravity_paths()
     return [root / ".pi" / "agent" / "extensions" / "dsmn.ts"]
+
+
+def _t3_antigravity_configs() -> Iterator[Path]:
+    profiles = home() / ".t3" / "userdata" / "providers" / "antigravity"
+    return (path for path in sorted(profiles.glob("*/config")) if path.is_dir())
+
+
+def _antigravity_paths() -> list[Path]:
+    global_hooks = home() / ".gemini" / "config" / "hooks.json"
+    paths = [global_hooks]
+    for config in _t3_antigravity_configs():
+        if config.parent.is_symlink() or config.is_symlink():
+            continue
+        hooks = config / "hooks.json"
+        if hooks.resolve() != global_hooks.resolve():
+            paths.append(hooks)
+    return paths
+
+
+def _antigravity_definition() -> dict:
+    definition = {}
+    for event in ANTIGRAVITY_EVENTS:
+        # "allow" delegates to the next hook or default permission policy.
+        # https://antigravity.google/docs/hooks?tab=cli#pretooluse
+        response = '{"decision":"allow"}' if event == "PreToolUse" else "{}"
+        # Give the background renewal its own stdin and keep it off the response pipe.
+        command = (
+            f"exec 3<&0; {hook_command('antigravity', event)} "
+            f"<&3 3<&- >/dev/null 2>&1 & /usr/bin/printf '%s' {shell_quote(response)}"
+        )
+        handler = {"type": "command", "command": command}
+        if event in ("PreToolUse", "PostToolUse"):
+            definition[event] = [{"matcher": "*", "hooks": [handler]}]
+        else:
+            definition[event] = [handler]
+    return definition
+
+
+def _antigravity_root(path: Path) -> dict:
+    if path.is_symlink():
+        raise RuntimeError(f"{path} is a symlink; existing configuration was not written")
+    return _read_json(path)
+
+
+def _owns_antigravity_entry(entry: object, definition: dict) -> bool:
+    return entry == definition or (
+        isinstance(entry, dict)
+        and isinstance(entry.get("enabled"), bool)
+        and entry == {**definition, "enabled": entry["enabled"]}
+    )
+
+
+def _update_antigravity(installing: bool) -> dict:
+    paths = _antigravity_paths()
+    definition = _antigravity_definition()
+    edits = []
+    for path in paths:
+        root = _antigravity_root(path)
+        existing = root.get(ANTIGRAVITY_HOOK)
+        if installing:
+            if _owns_antigravity_entry(existing, definition):
+                continue
+            if ANTIGRAVITY_HOOK in root:
+                raise RuntimeError(f"{path} has a user hook named {ANTIGRAVITY_HOOK}; it was not written")
+            root[ANTIGRAVITY_HOOK] = definition
+        else:
+            if not _owns_antigravity_entry(existing, definition):
+                continue
+            del root[ANTIGRAVITY_HOOK]
+        edits.append((path, root))
+
+    written = 0
+    for path, root in edits:
+        try:
+            _write_json(path, root)
+        except (OSError, RuntimeError) as error:
+            prefix = "Earlier Antigravity hook files were updated. " if written else ""
+            raise RuntimeError(f"{prefix}Could not update {path}: {error}") from error
+        written += 1
+    if installing:
+        message = "installed" if written else "already installed"
+    else:
+        message = "removed" if written else "absent"
+    return {"target": "antigravity", "ok": True, "message": message, "path": str(paths[0])}
 
 
 def _pi_source() -> str:
@@ -355,9 +450,11 @@ export default function (pi: ExtensionAPI) {{
 def install_one(target: str, force: bool = False) -> dict:
     if target not in TARGETS:
         return {"target": target, "ok": False, "message": "unknown agent"}
-    if not force and not _agent_present(target):
-        return {"target": target, "ok": True, "message": "not installed"}
     try:
+        if not force and not _agent_present(target):
+            return {"target": target, "ok": True, "message": "not installed"}
+        if target == "antigravity":
+            return _update_antigravity(installing=True)
         if target == "codex":
             return _install_codex()
         if target == "pi":
@@ -415,6 +512,8 @@ def uninstall_one(target: str) -> dict:
     if target not in TARGETS:
         return {"target": target, "ok": False, "message": "unknown agent"}
     try:
+        if target == "antigravity":
+            return _update_antigravity(installing=False)
         if target == "pi":
             path = _paths("pi")[0]
             if path.is_file() and not path.is_symlink() and path.read_text(encoding="utf-8") == _pi_source():
@@ -468,6 +567,7 @@ def install_summary(results: list[dict], link_message: str = "") -> str:
         "codex": "Codex",
         "grok": "Grok",
         "pi": "Pi",
+        "antigravity": "Antigravity",
     }
     installed = []
     absent = []
@@ -523,9 +623,19 @@ def uninstall_hooks(target: str = "all") -> dict:
 
 
 def _current(target: str) -> str:
-    if not _agent_present(target):
-        return "not installed"
     try:
+        if not _agent_present(target):
+            return "not installed"
+        if target == "antigravity":
+            definition = _antigravity_definition()
+            entries = [_antigravity_root(path).get(ANTIGRAVITY_HOOK) for path in _antigravity_paths()]
+            if all(_owns_antigravity_entry(entry, definition) for entry in entries):
+                if any(entry.get("enabled") is False for entry in entries):
+                    return "disabled"
+                return "current"
+            if any(_owns_antigravity_entry(entry, definition) for entry in entries):
+                return "outdated"
+            return "missing"
         if target == "pi":
             path = _paths("pi")[0]
             if not path.is_file():
