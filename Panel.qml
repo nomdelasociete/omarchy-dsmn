@@ -49,7 +49,7 @@ Panel {
   readonly property var activity: status.activity || []
   readonly property bool hooksNeedInstall: {
     var hooks = status.hooks || ({})
-    var names = ["claude", "cursor", "codex", "grok", "pi"]
+    var names = ["claude", "cursor", "codex", "grok", "pi", "antigravity"]
     for (var i = 0; i < names.length; i++) {
       var value = hooks[names[i]]
       if (value === "missing" || value === "outdated" || value === "unreadable") return true
@@ -150,7 +150,8 @@ Panel {
       ["cursor", "Cursor"],
       ["codex", "Codex"],
       ["grok", "Grok"],
-      ["pi", "Pi"]
+      ["pi", "Pi"],
+      ["antigravity", "Antigravity"]
     ]
     var found = []
     for (var i = 0; i < names.length; i++)
@@ -168,7 +169,8 @@ Panel {
       ["cursor", "Cursor"],
       ["codex", "Codex"],
       ["grok", "Grok"],
-      ["pi", "Pi"]
+      ["pi", "Pi"],
+      ["antigravity", "Antigravity"]
     ]
     var found = []
     for (var i = 0; i < names.length; i++) {

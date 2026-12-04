@@ -4,7 +4,7 @@
 
 Don't stop me now.
 
-dsmn keeps the computer awake while a local coding agent is working, then lets it sleep when that work stops. The mark in the bar shows the time left. Open it to start or stop a timer. Settings is where Claude Code, Cursor, Codex, Grok, and Pi can renew that timer, and where you move the icon.
+dsmn keeps the computer awake while a local coding agent is working, then lets it sleep when that work stops. The mark in the bar shows the time left. Open it to start or stop a timer. In Settings you can install agent hooks and move the icon.
 
 Free. No account. MIT.
 
@@ -39,7 +39,7 @@ sudo systemctl reload systemd-logind
 
 - Start a timer for 30 minutes, 90 minutes, or a custom length up to 8 hours.
 - Stop it. Sleep is allowed again.
-- Let Claude Code, Cursor, Codex, Grok, and Pi renew a running timer while they work. A renewal never stacks and never shortens a longer timer.
+- Let Claude Code, Cursor, Codex, Grok, Pi, and Antigravity renew a timer while they work. This includes T3 Code when it uses its Antigravity provider. A renewal never stacks and never shortens a longer timer.
 - See who last renewed it, the last six hours of activity, and who else is blocking sleep.
 - Move the icon to the left, center, or right of the bar.
 - Show or hide the countdown next to the icon.
@@ -52,7 +52,7 @@ Only after you ask:
 
 | Action | Where |
 |---|---|
-| Settings → Install hooks | `~/.claude/settings.json`, `~/.cursor/hooks.json`, `~/.codex/config.toml`, `~/.codex/hooks.json`, `~/.grok/hooks/dsmn.json`, `~/.pi/agent/extensions/dsmn.ts` |
+| Settings → Install hooks | `~/.claude/settings.json`, `~/.cursor/hooks.json`, `~/.codex/config.toml`, `~/.codex/hooks.json`, `~/.grok/hooks/dsmn.json`, `~/.pi/agent/extensions/dsmn.ts`, `~/.gemini/config/hooks.json`, and existing default T3 Code Antigravity profiles under `~/.t3/userdata/providers/antigravity/` |
 | Settings → Install hooks | symlink `~/.local/bin/dsmn` |
 | Settings → Let a closed lid obey the timer | `/etc/systemd/logind.conf.d/nomdelasociete-dsmn-lid.conf`, after sudo in a terminal you can see |
 
@@ -64,6 +64,10 @@ Always, while the plugin is enabled:
 | Sleep lock | a `systemd-inhibit` process. It exits when the lease ends |
 
 The lock is released when the timer ends, you press Stop, the lease reaches 8 hours, the battery is at or below 20% while unplugged, or there has been no network route for 15 minutes.
+
+Antigravity hooks renew the timer in the background while Antigravity applies
+its normal tool permissions. Run Install hooks again after adding an Antigravity
+profile in T3 Code.
 
 ## Update
 

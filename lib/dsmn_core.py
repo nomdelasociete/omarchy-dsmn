@@ -879,8 +879,8 @@ def _help() -> str:
   dsmn stop [--json]
   dsmn repair [--json]
   dsmn doctor
-  dsmn install-hooks [all|claude|cursor|codex|grok|pi]
-  dsmn uninstall-hooks [all|claude|cursor|codex|grok|pi]
+  dsmn install-hooks [all|claude|cursor|codex|grok|pi|antigravity]
+  dsmn uninstall-hooks [all|claude|cursor|codex|grok|pi|antigravity]
   dsmn link-cli
 
 Sleep returns when the timer ends. Agent activity can extend it.

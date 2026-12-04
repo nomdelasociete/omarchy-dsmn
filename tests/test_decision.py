@@ -1,10 +1,13 @@
 import json
 import os
 import signal
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 
@@ -116,6 +119,80 @@ class DecisionTests(unittest.TestCase):
 
 
 class HookTests(unittest.TestCase):
+    def test_antigravity_installs_and_removes_global_and_t3_hooks(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"DSMN_HOME": directory}):
+            root = Path(directory)
+            global_hooks = root / ".gemini" / "config" / "hooks.json"
+            profile_hooks = root / ".t3" / "userdata" / "providers" / "antigravity" / "test" / "config" / "hooks.json"
+            alias = profile_hooks.parent.parent.parent / "linked" / "config" / "hooks.json"
+            for path in (global_hooks, profile_hooks, alias):
+                path.parent.mkdir(parents=True, exist_ok=True)
+            unrelated = {"user-hook": {"SessionStart": [{"command": "echo user hook"}]}}
+            global_hooks.write_text(json.dumps(unrelated))
+            alias.symlink_to(global_hooks)
+            self.assertEqual(hooks.hooks_status()["antigravity"], "missing")
+
+            self.assertTrue(hooks.install_one("antigravity")["ok"])
+            installed = json.loads(global_hooks.read_text())
+            hook = installed["dsmn-keep-awake"]
+            self.assertEqual(set(hook), {"SessionStart", "PreInvocation", "PreToolUse", "PostToolUse"})
+            self.assertEqual(json.loads(profile_hooks.read_text()), {"dsmn-keep-awake": hook})
+            self.assertEqual(installed["user-hook"], unrelated["user-hook"])
+            self.assertEqual(hooks.hooks_status()["antigravity"], "current")
+            self.assertEqual(hooks.install_one("antigravity")["message"], "already installed")
+            self.assertEqual(hooks.uninstall_one("antigravity")["message"], "removed")
+            self.assertEqual(json.loads(global_hooks.read_text()), unrelated)
+            self.assertEqual(json.loads(profile_hooks.read_text()), {})
+            self.assertTrue(alias.is_symlink())
+            self.assertEqual(hooks.uninstall_one("antigravity")["message"], "absent")
+
+    def test_antigravity_preserves_user_hook_with_same_name(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"DSMN_HOME": directory}):
+            config = Path(directory) / ".gemini" / "config" / "hooks.json"
+            config.parent.mkdir(parents=True)
+            original = '{"dsmn-keep-awake":{"SessionStart":[{"command":"echo mine"}]}}'
+            config.write_text(original)
+
+            self.assertFalse(hooks.install_one("antigravity")["ok"])
+            self.assertEqual(hooks.hooks_status()["antigravity"], "missing")
+            self.assertEqual(hooks.uninstall_one("antigravity")["message"], "absent")
+            self.assertEqual(config.read_text(), original)
+
+    def test_antigravity_tool_decision_does_not_wait_for_renewal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fake = root / "slow hook.sh"
+            fake.write_text(
+                '#!/bin/sh\ncat > "$HOOK_FIXTURE/payload"\n'
+                'printf "%s" "$DSMN_HOOK_AGENT:$DSMN_HOOK_EVENT" > "$HOOK_FIXTURE/event"\n'
+                'while [ ! -e "$HOOK_FIXTURE/release" ]; do sleep 0.05; done\n'
+            )
+            fake.chmod(0o700)
+            with patch.object(hooks, "hook_script", return_value=fake):
+                hook = hooks._antigravity_definition()["PreToolUse"][0]["hooks"][0]
+            payload = '{"hookEventName":"PreToolUse","conversationId":"fixture"}'
+            try:
+                result = subprocess.run(
+                    ["/bin/sh", "-c", hook["command"]], input=payload,
+                    env={**os.environ, "HOOK_FIXTURE": directory},
+                    capture_output=True, text=True, timeout=3, check=True,
+                )
+                self.assertEqual(json.loads(result.stdout), {"decision": "allow"})
+                deadline = time.monotonic() + 2
+                while not (root / "event").exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertEqual((root / "payload").read_text(), payload)
+                self.assertEqual((root / "event").read_text(), "antigravity:PreToolUse")
+            finally:
+                (root / "release").touch()
+
+            fake.unlink()
+            result = subprocess.run(
+                ["/bin/sh", "-c", hook["command"]], input=payload,
+                capture_output=True, text=True, timeout=3, check=True,
+            )
+            self.assertEqual(json.loads(result.stdout), {"decision": "allow"})
+
     def test_codex_false_becomes_true_and_true_stays_identical(self):
         original = "[features]\nhooks = false # keep\nmodel = \"x\"\n"
         updated, status = hooks.enable_codex_hooks(original)

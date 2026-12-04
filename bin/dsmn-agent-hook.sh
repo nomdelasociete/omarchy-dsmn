@@ -30,6 +30,7 @@ requester_name() {
     codex) printf '%s\n' "Codex" ;;
     grok) printf '%s\n' "Grok Build" ;;
     pi) printf '%s\n' "Pi" ;;
+    antigravity) printf '%s\n' "Antigravity" ;;
     *) printf '%s\n' "Agent" ;;
   esac
 }
