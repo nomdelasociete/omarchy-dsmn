@@ -189,6 +189,20 @@ class HookTests(unittest.TestCase):
             self.assertEqual(bob.read_text(), "{}\n")
             self.assertIn("dsmn-keep-awake", (root / ".gemini" / "config" / "hooks.json").read_text())
 
+    def test_antigravity_keeps_a_profile_when_gemini_symlinks_into_it(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"DSMN_HOME": directory}):
+            root = Path(directory)
+            profile = root / ".t3" / "userdata" / "providers" / "antigravity" / "alice" / "config" / "hooks.json"
+            profile.parent.mkdir(parents=True)
+            profile.write_text("{}\n")
+            (root / ".gemini").symlink_to(profile.parent.parent, target_is_directory=True)
+
+            self.assertTrue(hooks.install_one("antigravity")["ok"])
+            self.assertIn("dsmn-keep-awake", profile.read_text())
+            self.assertEqual(hooks.hooks_status()["antigravity"], "current")
+            self.assertEqual(hooks.uninstall_one("antigravity")["message"], "removed")
+            self.assertNotIn("dsmn-keep-awake", profile.read_text())
+
     def test_antigravity_refuses_when_every_destination_is_a_symlink(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"DSMN_HOME": directory}):
             root = Path(directory)

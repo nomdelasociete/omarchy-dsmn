@@ -383,17 +383,20 @@ def _t3_antigravity_configs() -> Iterator[Path]:
 
 def _antigravity_paths() -> list[Path]:
     global_hooks = _global_antigravity_hooks()
-    paths = [global_hooks] if _confirmed_antigravity_destination(global_hooks) else []
+    include_global = _confirmed_antigravity_destination(global_hooks)
+    paths = [global_hooks] if include_global else []
     for config in _t3_antigravity_configs():
         hooks = config / "hooks.json"
         if not _confirmed_antigravity_destination(hooks):
             continue
-        try:
-            same_as_global = hooks.resolve() == global_hooks.resolve()
-        except OSError:
-            continue
-        if same_as_global:
-            continue
+        # Skip a profile file only when it is the same write as an accepted global file.
+        # A rejected global symlink must not hide the real profile it points at.
+        if include_global:
+            try:
+                if hooks.resolve() == global_hooks.resolve():
+                    continue
+            except OSError:
+                continue
         paths.append(hooks)
     return paths
 
