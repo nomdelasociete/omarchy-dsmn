@@ -158,6 +158,48 @@ class HookTests(unittest.TestCase):
             self.assertEqual(hooks.uninstall_one("antigravity")["message"], "absent")
             self.assertEqual(config.read_text(), original)
 
+    def test_antigravity_refuses_a_symlinked_t3_root(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"DSMN_HOME": directory}):
+            root = Path(directory)
+            foreign = root / "shared-checkout" / "userdata" / "providers" / "antigravity" / "alice" / "config" / "hooks.json"
+            foreign.parent.mkdir(parents=True)
+            foreign.write_text("{}\n")
+            (root / ".t3").symlink_to(root / "shared-checkout", target_is_directory=True)
+
+            self.assertTrue(hooks.install_one("antigravity")["ok"])
+            self.assertEqual(foreign.read_text(), "{}\n")
+            global_hooks = root / ".gemini" / "config" / "hooks.json"
+            self.assertIn("dsmn-keep-awake", global_hooks.read_text())
+
+            foreign.write_text(json.dumps({hooks.ANTIGRAVITY_HOOK: hooks._antigravity_definition()}))
+            self.assertEqual(hooks.uninstall_one("antigravity")["message"], "removed")
+            self.assertIn(hooks.ANTIGRAVITY_HOOK, foreign.read_text())
+
+    def test_antigravity_refuses_a_symlinked_providers_directory(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"DSMN_HOME": directory}):
+            root = Path(directory)
+            bob = root / "other-providers" / "antigravity" / "bob" / "config" / "hooks.json"
+            bob.parent.mkdir(parents=True)
+            bob.write_text("{}\n")
+            providers = root / ".t3" / "userdata" / "providers"
+            providers.parent.mkdir(parents=True)
+            providers.symlink_to(root / "other-providers", target_is_directory=True)
+
+            self.assertTrue(hooks.install_one("antigravity")["ok"])
+            self.assertEqual(bob.read_text(), "{}\n")
+            self.assertIn("dsmn-keep-awake", (root / ".gemini" / "config" / "hooks.json").read_text())
+
+    def test_antigravity_refuses_when_every_destination_is_a_symlink(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"DSMN_HOME": directory}):
+            root = Path(directory)
+            outside = root / "elsewhere"
+            outside.mkdir()
+            (root / ".gemini").symlink_to(outside)
+            (root / ".t3").symlink_to(outside)
+            report = hooks.install_one("antigravity")
+            self.assertFalse(report["ok"])
+            self.assertEqual(list(outside.iterdir()), [])
+
     def test_antigravity_discovers_t3_alias_when_global_hooks_do_not_exist(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"DSMN_HOME": directory, "PATH": ""}):
             root = Path(directory)

@@ -327,20 +327,74 @@ def _paths(target: str) -> list[Path]:
     return [root / ".pi" / "agent" / "extensions" / "dsmn.ts"]
 
 
+def _antigravity_profile_root() -> Path:
+    return home() / ".t3" / "userdata" / "providers" / "antigravity"
+
+
+def _global_antigravity_hooks() -> Path:
+    return home() / ".gemini" / "config" / "hooks.json"
+
+
+def _no_symlink_under_home(path: Path) -> bool:
+    base = home()
+    try:
+        relative = path.relative_to(base)
+    except ValueError:
+        return False
+    cursor = base
+    for part in relative.parts:
+        if part in ("", ".", ".."):
+            return False
+        cursor /= part
+        if cursor.is_symlink():
+            return False
+    return True
+
+
+def _resolved_parent_is(path: Path, parent: Path) -> bool:
+    try:
+        return path.resolve().parent == parent.resolve()
+    except OSError:
+        return False
+
+
+def _confirmed_antigravity_destination(path: Path) -> bool:
+    """The global Gemini hooks file, or one real profile's hooks.json.
+
+    A symlinked ancestor can resolve a profile into another checkout. The only
+    destination outside a profile is the global Gemini hooks file.
+    """
+    if path == _global_antigravity_hooks():
+        return _no_symlink_under_home(path) and _resolved_parent_is(path, home() / ".gemini" / "config")
+    root = _antigravity_profile_root()
+    try:
+        name, directory, filename = path.relative_to(root).parts
+    except ValueError:
+        return False
+    if directory != "config" or filename != "hooks.json" or name in ("", ".", ".."):
+        return False
+    return _no_symlink_under_home(path) and _resolved_parent_is(path, root / name / "config")
+
+
 def _t3_antigravity_configs() -> Iterator[Path]:
-    profiles = home() / ".t3" / "userdata" / "providers" / "antigravity"
+    profiles = _antigravity_profile_root()
     return (path for path in sorted(profiles.glob("*/config")) if path.is_dir())
 
 
 def _antigravity_paths() -> list[Path]:
-    global_hooks = home() / ".gemini" / "config" / "hooks.json"
-    paths = [global_hooks]
+    global_hooks = _global_antigravity_hooks()
+    paths = [global_hooks] if _confirmed_antigravity_destination(global_hooks) else []
     for config in _t3_antigravity_configs():
-        if config.parent.is_symlink() or config.is_symlink():
-            continue
         hooks = config / "hooks.json"
-        if hooks.resolve() != global_hooks.resolve():
-            paths.append(hooks)
+        if not _confirmed_antigravity_destination(hooks):
+            continue
+        try:
+            same_as_global = hooks.resolve() == global_hooks.resolve()
+        except OSError:
+            continue
+        if same_as_global:
+            continue
+        paths.append(hooks)
     return paths
 
 
@@ -379,6 +433,8 @@ def _owns_antigravity_entry(entry: object, definition: dict) -> bool:
 
 def _update_antigravity(installing: bool) -> dict:
     paths = _antigravity_paths()
+    if not paths:
+        raise RuntimeError("Antigravity configuration is outside its profile; existing configuration was not written")
     definition = _antigravity_definition()
     edits = []
     for path in paths:
@@ -398,6 +454,9 @@ def _update_antigravity(installing: bool) -> dict:
 
     written = 0
     for path, root in edits:
+        if not _confirmed_antigravity_destination(path):
+            prefix = "Earlier Antigravity hook files were updated. " if written else ""
+            raise RuntimeError(f"{prefix}{path} is outside the Antigravity profile; existing configuration was not written")
         try:
             _write_json(path, root)
         except (OSError, RuntimeError) as error:
@@ -628,7 +687,10 @@ def _current(target: str) -> str:
             return "not installed"
         if target == "antigravity":
             definition = _antigravity_definition()
-            entries = [_antigravity_root(path).get(ANTIGRAVITY_HOOK) for path in _antigravity_paths()]
+            paths = _antigravity_paths()
+            if not paths:
+                return "missing"
+            entries = [_antigravity_root(path).get(ANTIGRAVITY_HOOK) for path in paths]
             if all(_owns_antigravity_entry(entry, definition) for entry in entries):
                 if any(entry.get("enabled") is False for entry in entries):
                     return "disabled"
